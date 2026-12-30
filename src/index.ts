@@ -37,18 +37,21 @@ function createCore(): GlobalDispatcher {
     }
 
     handlers.add(callback);
+    let active = true;
     return () => {
-      const current = store.get(event);
-      if (!current) return;
-      current.delete(callback);
-      if (current.size === 0) store.delete(event);
+      if (!active) return;
+      active = false;
+      if (store.get(event) !== handlers) return;
+      handlers.delete(callback);
+      if (handlers.size === 0) store.delete(event);
     };
   };
 
   const removeFrom = (store: Map<string, Set<Handler>>, event: string, callback?: Handler): boolean => {
     const handlers = store.get(event);
     if (!handlers) return false;
-    if (!callback) return store.delete(event);
+    if (callback === undefined) return store.delete(event);
+    if (typeof callback !== 'function') return false;
 
     const removed = handlers.delete(callback);
     if (handlers.size === 0) store.delete(event);
@@ -65,28 +68,36 @@ function createCore(): GlobalDispatcher {
     },
 
     off<T = unknown>(event: string | string[], callback?: EventHandler<T>) {
+      const target = callback as Handler | undefined;
       if (Array.isArray(event)) {
         let removed = false;
         for (const name of event) {
-          removed = removeFrom(events, name) || removeFrom(onceEvents, name) || removed;
+          const removedOn = removeFrom(events, name, target);
+          const removedOnce = removeFrom(onceEvents, name, target);
+          if (removedOn || removedOnce) removed = true;
         }
         return removed;
       }
 
-      return removeFrom(events, event, callback as Handler | undefined)
-        || removeFrom(onceEvents, event, callback as Handler | undefined);
+      const removedOn = removeFrom(events, event, target);
+      const removedOnce = removeFrom(onceEvents, event, target);
+      return removedOn || removedOnce;
     },
 
     dispatch<T = unknown>(event: string, data?: T) {
       const onceHandlers = onceEvents.get(event);
+      const handlers = events.get(event);
+      if (!onceHandlers && !handlers) return;
+
+      const onceSnapshot = onceHandlers ? [...onceHandlers] : [];
+      const onSnapshot = handlers ? [...handlers] : [];
+
       if (onceHandlers) {
         onceEvents.delete(event);
-        for (const callback of [...onceHandlers]) callback(data);
       }
 
-      const handlers = events.get(event);
-      if (!handlers) return;
-      for (const callback of [...handlers]) callback(data);
+      for (const callback of onceSnapshot) callback(data);
+      for (const callback of onSnapshot) callback(data);
     },
 
     clear() {
