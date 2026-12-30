@@ -109,6 +109,20 @@ Removes every listener.
 
 Creates an isolated dispatcher with compile-time event-name and payload validation.
 
+## Dispatch semantics
+
+In 2.x, `dispatch()` follows deterministic snapshot semantics:
+
+- **Entry snapshot and order**: On `dispatch(event, data)`, the dispatcher captures a snapshot of current `once` listeners and `on` listeners at dispatch entry, clears the `once` listeners for `event`, and invokes `once` listeners followed by `on` listeners in registration order.
+- **Self-unsubscribing during dispatch**: Calling the returned `unsubscribe()` function (or `off()`) from inside a listener removes it from future dispatches while remaining listeners in the active snapshot continue running. Unsubscribe functions are idempotent and will not remove newer registrations created after `once` consumption, `off(event)`, or `clear()`.
+- **Removing another listener during dispatch**: Removing another listener via `off()` or its `unsubscribe()` function updates the live registry immediately (reflected by `listenerCount()` and future dispatches), while the active dispatch still finishes its entry snapshot.
+- **Adding listeners during dispatch**: Listeners registered via `on()` or `once()` during an active dispatch do not run in that active dispatch; they apply to subsequent dispatches (including nested dispatches triggered after registration).
+- **Nested / reentrant dispatch**: Calling `dispatch()` from inside a listener executes synchronously with a fresh snapshot of current listeners before resuming the outer dispatch's remaining snapshot.
+- **`once()` under nested dispatch**: Because `once` listeners for `event` are cleared before they are invoked, a nested `dispatch(event, ...)` does not re-fire already-consumed `once` listeners. Newly registered `once` listeners added before the nested `dispatch()` will fire in that nested dispatch.
+- **Duplicate callback registration**: `on()` and `once()` store listeners in separate `Set`s per event. Registering the same callback reference multiple times with `on()` (or with `once()`) deduplicates it so it fires once per dispatch. Registering the same callback with both `on()` and `once()` stores it in both sets (`listenerCount()` counts both; the next dispatch invokes it once as `once` and once as `on`, and `off(event, callback)` removes it from both).
+- **Handler exceptions**: Exceptions thrown by a listener propagate synchronously out of `dispatch()` and abort remaining listeners in that active dispatch. Consumed `once` listeners remain cleared; persistent `on` listeners remain registered. (Swallowing or aggregating handler errors would be a breaking change and is deferred to a future major version.)
+- **`clear()` and `off()` during dispatch**: Both clear live registrations immediately (`listenerCount()` drops and subsequent/nested dispatches see the removal), while the active dispatch finishes iterating its entry snapshot unless a handler throws.
+
 ## Package output
 
 - ESM: `dist/index.js`
